@@ -1,0 +1,18 @@
+# Local exports and temporary extraction folders
+input/
+output/
+.snapback-*/
+*.zip
+*.ZIP
+
+# Local tools and private notes
+venv/
+.venv/
+__pycache__/
+*.py[cod]
+.env
+.env.*
+.DS_Store
+CLAUDE.md
+[Aa][Gg][Ee][Nn][Tt].[Mm][Dd]
+[Aa][Gg][Ee][Nn][Tt][Ss].[Mm][Dd]
