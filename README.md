@@ -41,7 +41,7 @@ It saves the filename in the message’s `matched_media` array. If a photo or vi
 
 ## Installation
 
-You’ll need Python 3.9 or newer. Open a terminal in the folder containing `splitter.py`. On macOS or Linux, run the following commands to create a virtual environment and install `tqdm`, the only dependency.
+You’ll need Python 3.9 or newer. Open a terminal in the folder containing `snapchat_media_mapper.py`. On macOS or Linux, run the following commands to create a virtual environment and install `tqdm`, the only dependency.
 
 ```sh
 python3 -m venv .venv
@@ -55,7 +55,7 @@ mkdir -p input
 Put the ZIPs from **one export** in `input/`, including any numbered parts. Run this from the project folder with the virtual environment active.
 
 ```sh
-python splitter.py
+python snapchat_media_mapper.py
 ```
 
 The script runs locally. The report shows how many eligible media files were matched. Overlays, thumbnails and other files count toward the folder total but stay outside the match percentage. A 100% match rate means every candidate found a message. It doesn’t guarantee every pairing is correct.
@@ -95,7 +95,7 @@ Each history keeps its conversation keys and message order. The script removes `
 
 In my export, I haven’t found any orphaned media. Every file eligible for matching appears to be attached to the right message. I need to do more research to confirm this, especially for messages sent close together.
 
-For 563 files, more than one message fell in the same second. Run `python check_timestamps.py` to measure the time gaps and see how often the mapper picked the nearest message. The checker also shifts timestamps by 60 seconds in memory as a control test. The mapper always uses the original timestamps.
+For 563 files, more than one message fell in the same second. In those cases, the timestamp alone can’t tell me which message the file belongs to.
 
 ## Future plans
 
