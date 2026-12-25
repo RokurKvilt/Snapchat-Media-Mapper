@@ -41,21 +41,18 @@ It saves the filename in the message’s `matched_media` array. If a photo or vi
 
 ## Installation
 
-You’ll need Python 3.9 or newer. Open a terminal in the folder containing `snapchat_media_mapper.py`. On macOS or Linux, run the following commands to create a virtual environment and install `tqdm`, the only dependency.
+You’ll need Python 3.9 or newer. The mapper uses only the Python standard library. Open a terminal in the folder containing `snapchat_media_mapper.py` and create the input folder.
 
 ```sh
-python3 -m venv .venv
-. .venv/bin/activate
-python -m pip install -r requirements.txt
 mkdir -p input
 ```
 
 ## Usage
 
-Put the ZIPs from **one export** in `input/`, including any numbered parts. Run this from the project folder with the virtual environment active.
+Put the ZIPs from **one export** in `input/`, including any numbered parts. Run this from the project folder.
 
 ```sh
-python snapchat_media_mapper.py
+python3 snapchat_media_mapper.py
 ```
 
 The script runs locally. The report shows how many eligible media files were matched. Overlays, thumbnails and other files count toward the folder total but stay outside the match percentage. A 100% match rate means every candidate found a message. It doesn’t guarantee every pairing is correct.

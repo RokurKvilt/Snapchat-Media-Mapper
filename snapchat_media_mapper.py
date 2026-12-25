@@ -11,7 +11,6 @@ import struct
 import sys
 import zipfile
 from collections import defaultdict
-from contextlib import closing
 from dataclasses import dataclass
 from datetime import date, timedelta
 from itertools import chain
@@ -19,12 +18,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import monotonic
 
-from tqdm import tqdm
-from tqdm.contrib.logging import logging_redirect_tqdm
-
 HISTORY_FILES = ("chat_history.json", "snap_history.json")
 CREATED_MS = "Created(microseconds)"  # The export stores Unix milliseconds despite the label.
-PHASE_NAMES = ["Extracting ZIPs", "Matching media", "Writing histories"]
 TIMESTAMP_MATCH_THRESHOLD = 30_000  # max ms proximity for timestamp matching
 MEDIA_PENALTY = 5_000               # penalty per existing match to spread media
 LOGGER = logging.getLogger(__name__)
@@ -44,29 +39,21 @@ class Report:
     overlays_used: int = 0
 
 
-class Progress:
-    """Show a separate total for each phase, only in interactive terminals."""
-    def __init__(self, phases=PHASE_NAMES):
-        self._phases = phases
-        self._phase = 0
-        self._bar = None
+def _with_progress(items, label):
+    """Print completed counts in interactive terminals, throttling long runs."""
+    if not sys.stderr.isatty():
+        yield from items
+        return
 
-    def phase(self, total):
-        self.close()
-        self._phase += 1
-        desc = self._phases[self._phase - 1]
-        self._bar = tqdm(
-            total=total, desc=f"[{self._phase}/{len(self._phases)}] {desc}",
-            leave=False, disable=None, dynamic_ncols=True, colour="#00d4aa",
-            bar_format="{desc}  {bar}  {n_fmt}/{total_fmt} [{elapsed}]",
-        )
-
-    def update(self, n=1):
-        self._bar.update(n)
-
-    def close(self):
-        if self._bar is not None:
-            self._bar.close()
+    total = len(items)
+    print(f"{label}: 0/{total:,}", file=sys.stderr)
+    last_update = monotonic()
+    for count, item in enumerate(items, 1):
+        yield item
+        now = monotonic()
+        if count == total or now - last_update >= 5:
+            print(f"{label}: {count:,}/{total:,}", file=sys.stderr)
+            last_update = now
 
 
 def get_mtime(info):
@@ -120,7 +107,7 @@ def _archive_path(member):
     return Path(root, *relative)
 
 
-def extract_zips(input_dir, stage, progress, report, existing=None):
+def extract_zips(input_dir, stage, report, existing=None):
     """Extract JSON files, flat chat media and the memories tree, retaining ZIP mtimes."""
     zips = sorted(p for p in input_dir.rglob("*") if p.suffix.lower() == ".zip" and p.is_file())
     if not zips:
@@ -137,9 +124,8 @@ def extract_zips(input_dir, stage, progress, report, existing=None):
         if memories.is_dir() and any(memories.iterdir()):
             skip.add("memories")
     report.archives = len(zips)
-    progress.phase(report.archives)
     for i, zf_path in enumerate(sorted(zips, key=part_number), 1):
-        tqdm.write(f"Extracting ZIP {i}/{len(zips)}  {zf_path}")
+        print(f"Extracting ZIP {i}/{len(zips)}  {zf_path}", flush=True)
         with zipfile.ZipFile(zf_path) as zf:
             for info in zf.infolist():
                 if info.is_dir():
@@ -167,7 +153,6 @@ def extract_zips(input_dir, stage, progress, report, existing=None):
                 os.utime(dest, (mtime, mtime))
                 if path.parts[0] == "memories":
                     report.memory_files += 1
-        progress.update(1)
 
 
 def load_history_json(json_dir, filename):
@@ -243,7 +228,7 @@ def _closest_message(index, mtime_ms):
     return best, best_diff, best_real
 
 
-def match_media(indexes, media_dir, progress, report):
+def match_media(indexes, media_dir, report):
     """Scan media, pair overlays by mtime bucket, match all files to messages by timestamp."""
     media_files, overlay_files = [], []
     files = list(media_dir.iterdir())
@@ -272,13 +257,11 @@ def match_media(indexes, media_dir, progress, report):
     report.candidates = len(media_files)
     report.overlays = len(overlay_files)
     used_overlays = set()
-    progress.phase(len(media_files))
-    for f in media_files:
+    for f in _with_progress(media_files, "Matching media"):
         try:
             media_day = date.fromisoformat(f.name[:10])
         except ValueError:
             LOGGER.warning("Skipping matching for a media file with an invalid date prefix: %s", f.name)
-            progress.update(1)
             continue
 
         mtime_ms = int(f.stat().st_mtime * 1000)
@@ -298,22 +281,19 @@ def match_media(indexes, media_dir, progress, report):
                 used_overlays.add(attachment["overlay"])
             best["matched_media"].append(attachment)
             report.matched += 1
-        progress.update(1)
 
     report.overlays_used = len(used_overlays)
 
 
-def write_histories(json_dir, histories, progress):
+def write_histories(json_dir, histories):
     """Write both histories, retaining the original timestamp when present."""
-    progress.phase(len(histories))
-    for filename, history in histories.items():
+    for filename, history in _with_progress(histories.items(), "Writing histories"):
         path = json_dir / filename
         mtime = path.stat().st_mtime if path.exists() else None
         with path.open("w", encoding="utf-8") as dest:
             json.dump(history, dest, indent=2, ensure_ascii=False)
         if mtime is not None:
             os.utime(path, (mtime, mtime))
-        progress.update(1)
 
 
 def _add_missing_files(stage, out):
@@ -391,26 +371,23 @@ def main():
             if folder.exists() and any(folder.iterdir()):
                 sys.exit(f"{folder} is not empty. Move it aside before exporting.")
 
-    phases = PHASE_NAMES[:1] if existing_chat else PHASE_NAMES
-    staging = TemporaryDirectory(dir=".", prefix=".snapback-")
-    with staging as tmp, logging_redirect_tqdm(), closing(Progress(phases)) as progress:
+    with TemporaryDirectory(dir=".", prefix=".snapback-") as tmp:
         stage = Path(tmp)
         json_dir, media_dir = stage / "json", stage / "chat_media"
         memories = stage / "memories"
         json_dir.mkdir()
         media_dir.mkdir()
-        extract_zips(Path("input"), stage, progress, report, out if existing_chat else None)
+        extract_zips(Path("input"), stage, report, out if existing_chat else None)
         if existing_chat:
             added = _add_missing_files(stage, out)
-            progress.close()
             print_report(report, monotonic() - started, added=added)
             return
 
         histories = {name: load_history_json(json_dir, name) for name in HISTORY_FILES}
         chat, snaps = histories["chat_history.json"], histories["snap_history.json"]
         indexes = _build_message_index(chat, snaps)
-        match_media(indexes, media_dir, progress, report)
-        write_histories(json_dir, histories, progress)
+        match_media(indexes, media_dir, report)
+        write_histories(json_dir, histories)
         report.json_files = sum(p.is_file() for p in json_dir.rglob("*"))
 
         out.mkdir(exist_ok=True)
